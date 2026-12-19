@@ -1,51 +1,56 @@
 name: Dependabot auto-merge
 
-# Patch and minor updates are set to auto-merge; GitHub merges them only once the
-# branch's required reviews and status checks pass. Major updates are labelled and
-# left for a human. This job never checks out or runs code from the PR; it only
-# reads Dependabot's metadata.
+# Patch and minor updates are set to auto-merge. GitHub completes the merge only
+# when the branch rules are met: one approving review, plus whichever status
+# checks the ruleset marks as required (CI that is not required does not hold it).
+# Major updates are labelled and left for a human.
 #
-# Trigger: `pull_request`, not `pull_request_target`, which GitHub now blocks on
-# public repositories by default (runs end in `startup_failure`).
+# Approval: this job deliberately never approves. The approval comes from the
+# ApprovaBot GitHub App (configured outside this repo) or from a person.
 #
-# Token: Dependabot-triggered runs get a read-only GITHUB_TOKEN by default; the
-# `permissions:` block below grants the write access this job needs. See
-# https://docs.github.com/en/code-security/dependabot/troubleshooting-dependabot/troubleshooting-dependabot-on-github-actions
-# Verified on alliecatowo/jupyterlite-web-mcp#135: auto-merge enabled, PR still held for approval.
-# Review: the required approval comes from ApprovaBot, not from this workflow.
+# Token: read-only by default on Dependabot-triggered `pull_request` runs; the
+# `permissions` key raises it. See "Changing GITHUB_TOKEN permissions":
+# https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-on-actions
+#
+# This job holds a write token, so it must never check out or run code from the PR.
+# It runs only when Dependabot itself triggers the event; a run started by a
+# person is skipped (auto-merge that is already enabled stays enabled).
+#
+# "Allow auto-merge" must be on in the repository settings. If it is off, the
+# merge step fails visibly and the PR waits for a manual merge.
 
 on:
   pull_request:
     types: [opened, synchronize, reopened]
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
 
 jobs:
   dependabot:
     runs-on: ubuntu-latest
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    if: github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]'
+    permissions:
+      contents: write # enable auto-merge
+      pull-requests: write # merge, label (also covers creating the label)
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      PR_URL: ${{ github.event.pull_request.html_url }}
     steps:
       - name: Fetch Dependabot metadata
         id: metadata
-        uses: dependabot/fetch-metadata@v3
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Enable auto-merge (patch and minor)
         if: steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == 'version-update:semver-minor'
-        run: |
-          gh pr merge --auto --squash "$PR_URL"
-        env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh pr merge --auto --squash "$PR_URL"
 
+      # Create the label only if it is missing, so local edits to it are kept.
       - name: Label major updates for manual review
         if: steps.metadata.outputs.update-type == 'version-update:semver-major'
         run: |
-          gh label create major-update --color D93F0B --description "Major version bump, needs a human" 2>/dev/null || true
+          gh label create major-update --color D93F0B --description "Major version bump, needs a human" ||
+            gh label list --search major-update --json name --jq '.[].name' | grep -qxF major-update
           gh pr edit "$PR_URL" --add-label major-update
-        env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
