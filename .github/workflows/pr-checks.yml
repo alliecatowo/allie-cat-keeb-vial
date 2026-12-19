@@ -3,10 +3,8 @@ name: PR Checks
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - '.github/ISSUE_TEMPLATE/**'
+    # No paths-ignore: these jobs are required checks, so they have to report
+    # on every pull request, including docs-only ones.
 
 permissions:
   contents: read
